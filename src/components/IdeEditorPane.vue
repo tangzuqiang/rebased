@@ -22,8 +22,37 @@ const emit = defineEmits<{
   save: [content: string];
 }>();
 
+const FONT_SIZE_KEY = "rebased.ideEditorFontSize";
+const DEFAULT_FONT_SIZE = 12;
+const MIN_FONT_SIZE = 8;
+const MAX_FONT_SIZE = 32;
+
 const host = ref<HTMLElement | null>(null);
 let editor: IdeEditor | null = null;
+
+function getFontSize() {
+  const saved = Number.parseInt(localStorage.getItem(FONT_SIZE_KEY) ?? "", 10);
+  return Number.isFinite(saved)
+    ? Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, saved))
+    : DEFAULT_FONT_SIZE;
+}
+
+function applyFontSize(size: number) {
+  document.documentElement.style.setProperty("--ide-editor-font-size", `${size}px`);
+}
+
+function zoomEditor(event: WheelEvent) {
+  if (!event.ctrlKey || event.deltaY === 0) return;
+  event.preventDefault();
+  const current = getFontSize();
+  const next = Math.min(
+    MAX_FONT_SIZE,
+    Math.max(MIN_FONT_SIZE, current + (event.deltaY < 0 ? 1 : -1)),
+  );
+  if (next === current) return;
+  localStorage.setItem(FONT_SIZE_KEY, String(next));
+  applyFontSize(next);
+}
 
 function revealPosition() {
   if (!editor || props.line < 1) return;
@@ -31,6 +60,7 @@ function revealPosition() {
 }
 
 onMounted(() => {
+  applyFontSize(getFontSize());
   if (!host.value) return;
   editor = createIdeEditor({
     parent: host.value,
@@ -76,7 +106,7 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="host" class="ide-editor-pane" />
+  <div ref="host" class="ide-editor-pane" @wheel="zoomEditor" />
 </template>
 
 <style scoped>
@@ -93,7 +123,7 @@ defineExpose({
   height: 100%;
   background: var(--bg-deep);
   color: var(--text-editor);
-  font-size: 12px;
+  font-size: var(--ide-editor-font-size, 12px);
 }
 
 .ide-editor-pane :deep(.cm-editor.cm-focused) {
@@ -102,7 +132,7 @@ defineExpose({
 
 .ide-editor-pane :deep(.cm-scroller) {
   font-family: "JetBrains Mono", Consolas, "Courier New", monospace;
-  line-height: 18px;
+  line-height: calc(var(--ide-editor-font-size, 12px) * 1.5);
 }
 
 .ide-editor-pane :deep(.cm-content) {

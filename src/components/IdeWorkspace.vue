@@ -180,12 +180,39 @@ async function saveActive(content = activeTab.value?.content ?? "") {
   }
 }
 
-function closeTab(path: string) {
-  const result = tabsState.closeTab(path);
-  if (!result.needsConfirmation) return;
-  if (window.confirm(`${result.tab?.name ?? path} 尚未保存，确定关闭吗？`)) {
-    tabsState.closeTab(path, true);
+function closeTabs(paths: string[]) {
+  const targets = tabsState.tabs.value.filter((tab) => paths.includes(tab.path));
+  if (!targets.length) return;
+  const dirty = targets.filter((tab) => tab.dirty);
+  if (dirty.length) {
+    const message = dirty.length === 1
+      ? `${dirty[0].name} 尚未保存，确定关闭吗？`
+      : `${dirty.length} 个文件尚未保存，确定关闭吗？\n${dirty.map((tab) => tab.name).join("、")}`;
+    if (!window.confirm(message)) return;
   }
+  for (const tab of targets) tabsState.closeTab(tab.path, true);
+}
+
+function closeTab(path: string) {
+  closeTabs([path]);
+}
+
+function closeTabsLeft(path: string) {
+  const index = tabsState.tabs.value.findIndex((tab) => tab.path === path);
+  if (index > 0) closeTabs(tabsState.tabs.value.slice(0, index).map((tab) => tab.path));
+}
+
+function closeTabsRight(path: string) {
+  const index = tabsState.tabs.value.findIndex((tab) => tab.path === path);
+  if (index >= 0) closeTabs(tabsState.tabs.value.slice(index + 1).map((tab) => tab.path));
+}
+
+function closeAllTabs() {
+  closeTabs(tabsState.tabs.value.map((tab) => tab.path));
+}
+
+function closeOtherTabs(path: string) {
+  closeTabs(tabsState.tabs.value.filter((tab) => tab.path !== path).map((tab) => tab.path));
 }
 
 function parentPath(item: TreeItem | null) {
@@ -435,6 +462,10 @@ defineExpose({ showSearch, showExplorer });
         :active-path="tabsState.activePath.value"
         @select="tabsState.selectTab"
         @close="closeTab"
+        @close-left="closeTabsLeft"
+        @close-right="closeTabsRight"
+        @close-all="closeAllTabs"
+        @close-others="closeOtherTabs"
       />
       <div v-if="opening" class="editor-empty">正在打开 {{ opening }}…</div>
       <IdeEditorPane
