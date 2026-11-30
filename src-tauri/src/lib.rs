@@ -204,12 +204,13 @@ async fn sync_push(
     repo: Option<String>,
 ) -> Result<git::SyncOutcome, String> {
     let path = repo_dir(&state, repo)?;
-    run_blocking(move || {
-        git::sync_push_to(
+    run_blocking(move || match (remote.as_deref(), branch.as_deref()) {
+        (None | Some(""), None | Some("")) => git::sync_push(&path),
+        (remote, branch) => git::sync_push_to(
             &path,
-            remote.as_deref().unwrap_or(""),
-            branch.as_deref().unwrap_or(""),
-        )
+            remote.unwrap_or(""),
+            branch.unwrap_or(""),
+        ),
     })
     .await
 }
