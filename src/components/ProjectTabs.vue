@@ -86,7 +86,7 @@ onUnmounted(onPointerUp);
       <Icons name="branch" :size="13" />
     </button>
     <button type="button" class="icon-btn tools" title="系统工具" @click="emit('tools')">
-      <Icons name="gear" :size="14" />
+      <Icons name="chrome-filled" :size="14" />
     </button>
     <div ref="listEl" class="list" :class="{ dragging: draggingPath }">
       <button
@@ -156,9 +156,14 @@ onUnmounted(onPointerUp);
   height: 26px;
   margin: 3px 4px 3px 0;
   flex: none;
+  color: var(--accent);
   border-right: 1px solid var(--border-soft);
   border-radius: 0;
   padding-right: 5px;
+}
+
+.tools:hover:not(:disabled) {
+  color: var(--accent);
 }
 
 .list::-webkit-scrollbar {
