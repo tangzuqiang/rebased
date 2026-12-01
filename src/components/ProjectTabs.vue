@@ -11,6 +11,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   batch: [];
+  tools: [];
   select: [path: string];
   close: [path: string];
   add: [];
@@ -84,6 +85,9 @@ onUnmounted(onPointerUp);
     <button type="button" class="icon-btn batch" title="批量 Git 操作中心" @click="emit('batch')">
       <Icons name="branch" :size="13" />
     </button>
+    <button type="button" class="icon-btn tools" title="系统工具" @click="emit('tools')">
+      <Icons name="gear" :size="14" />
+    </button>
     <div ref="listEl" class="list" :class="{ dragging: draggingPath }">
       <button
         v-for="tab in tabs"
@@ -143,7 +147,14 @@ onUnmounted(onPointerUp);
 
 .batch {
   height: 26px;
-  margin: 3px 4px;
+  margin: 3px 0 3px 4px;
+  flex: none;
+  border-radius: 0;
+}
+
+.tools {
+  height: 26px;
+  margin: 3px 4px 3px 0;
   flex: none;
   border-right: 1px solid var(--border-soft);
   border-radius: 0;

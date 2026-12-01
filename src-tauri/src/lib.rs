@@ -1,6 +1,9 @@
 mod ai;
+mod command_manager;
 mod git;
+mod hosts;
 mod store;
+mod system_process;
 mod term;
 mod updater;
 mod watch;
@@ -14,7 +17,11 @@ use git::{
 use std::path::PathBuf;
 use store::{AppStore, RecentProject, SessionState};
 use tauri::async_runtime::spawn_blocking;
-use tauri::{AppHandle, Manager, State};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager, State,
+};
 
 fn repo_dir(state: &AppState, repo: Option<String>) -> Result<PathBuf, String> {
     state.resolve_repo(repo.as_deref())
@@ -206,11 +213,7 @@ async fn sync_push(
     let path = repo_dir(&state, repo)?;
     run_blocking(move || match (remote.as_deref(), branch.as_deref()) {
         (None | Some(""), None | Some("")) => git::sync_push(&path),
-        (remote, branch) => git::sync_push_to(
-            &path,
-            remote.unwrap_or(""),
-            branch.unwrap_or(""),
-        ),
+        (remote, branch) => git::sync_push_to(&path, remote.unwrap_or(""), branch.unwrap_or("")),
     })
     .await
 }
@@ -958,6 +961,14 @@ fn unwatch_repo(hub: State<watch::WatchHub>, path: String) -> Result<(), String>
     watch::unwatch_repo(&hub, path)
 }
 
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -965,13 +976,47 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
         .manage(AppStore::open())
+        .manage(command_manager::CommandManagerState::default())
         .manage(term::TerminalHub::new())
         .manage(watch::WatchHub::default())
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 let title = format!("Rebased {}", updater::current_version());
                 let _ = window.set_title(&title);
             }
+            let show = MenuItem::with_id(app, "tray-show", "显示主窗口", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "tray-quit", "退出 Rebased", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let mut tray = TrayIconBuilder::new()
+                .tooltip("Rebased")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                })
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "tray-show" => show_main_window(app),
+                    "tray-quit" => app.exit(0),
+                    _ => {}
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1071,7 +1116,27 @@ pub fn run() {
             install_update,
             app_version,
             watch_repo,
-            unwatch_repo
+            unwatch_repo,
+            system_process::system_list_ports,
+            system_process::system_list_processes,
+            system_process::system_get_memory,
+            system_process::system_kill_processes,
+            hosts::hosts_list_profiles,
+            hosts::hosts_create_profile,
+            hosts::hosts_rename_profile,
+            hosts::hosts_delete_profile,
+            hosts::hosts_activate_profile,
+            hosts::hosts_list,
+            hosts::hosts_save,
+            hosts::hosts_save_many,
+            hosts::hosts_delete,
+            command_manager::command_list,
+            command_manager::command_save,
+            command_manager::command_save_many,
+            command_manager::command_delete,
+            command_manager::command_reorder,
+            command_manager::command_start,
+            command_manager::command_stop
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

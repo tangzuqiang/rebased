@@ -15,6 +15,7 @@ import { repoNameFromPath, sameRepo } from "./path";
 import type { ProjectTab, RecentProject } from "./types";
 import ProjectTabs from "./components/ProjectTabs.vue";
 import BatchGitCenter from "./components/BatchGitCenter.vue";
+import SystemToolsCenter from "./components/system-tools/SystemToolsCenter.vue";
 import RepoWorkspace from "./components/RepoWorkspace.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import ToastHost from "./components/ToastHost.vue";
@@ -31,6 +32,7 @@ const activePath = ref("");
 const recent = ref<RecentProject[]>([]);
 const showSettings = ref(false);
 const showBatchGit = ref(false);
+const showSystemTools = ref(false);
 const version = ref("");
 let persistTimer = 0;
 
@@ -204,7 +206,8 @@ onMounted(async () => {
     <ProjectTabs
       :tabs="tabs"
       :active-path="activePath"
-      @batch="showBatchGit = true"
+      @batch="showSystemTools = false; showBatchGit = true"
+      @tools="showBatchGit = false; showSystemTools = true"
       @select="selectTab"
       @close="closeTab"
       @add="handleOpen"
@@ -217,6 +220,7 @@ onMounted(async () => {
       @updated="updateMeta"
       @resolve="showBatchGit = false; selectTab($event)"
     />
+    <SystemToolsCenter v-if="showSystemTools" @close="showSystemTools = false" />
     <WelcomeView
       v-if="!tabs.length"
       :recent="recent"
