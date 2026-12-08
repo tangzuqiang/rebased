@@ -20,6 +20,7 @@ import type { WorkspaceEntry, WorkspaceSearchHit } from "../types";
 import EditorTabBar from "./EditorTabBar.vue";
 import Icons from "./Icons.vue";
 import IdeEditorPane from "./IdeEditorPane.vue";
+import Modal from "./Modal.vue";
 
 interface TreeItem extends WorkspaceEntry {
   loaded: boolean;
@@ -27,10 +28,21 @@ interface TreeItem extends WorkspaceEntry {
   children: TreeItem[];
 }
 
-const props = defineProps<{ repoPath: string }>();
+interface LastEditLocation {
+  path: string;
+  line: number;
+  column: number;
+  offset: number;
+}
+
+const props = defineProps<{
+  repoPath: string;
+  lastEditLocation?: LastEditLocation | null;
+}>();
 const emit = defineEmits<{
   changed: [];
   openTerminal: [cwd: string];
+  lastEdit: [location: LastEditLocation];
 }>();
 
 const mode = ref<"explorer" | "search">("explorer");
@@ -50,6 +62,11 @@ const searchHits = ref<WorkspaceSearchHit[]>([]);
 const searchTruncated = ref(false);
 const targetLine = ref(1);
 const targetColumn = ref(1);
+const activeEditor = ref<InstanceType<typeof IdeEditorPane> | null>(null);
+const showGoToLineDialog = ref(false);
+const goToLineInput = ref("");
+const goToLineError = ref("");
+const goToLineInputRef = ref<HTMLInputElement | null>(null);
 const readOnlyPaths = ref(new Set<string>());
 const opening = ref("");
 const saving = ref(false);
@@ -320,6 +337,83 @@ function showSearch() {
   void nextTick(() => searchInput.value?.focus());
 }
 
+function showGoToLine() {
+  if (!activeTab.value) {
+    notify("请先打开一个文件", "error");
+    return;
+  }
+  goToLineInput.value = "";
+  goToLineError.value = "";
+  showGoToLineDialog.value = true;
+  void nextTick(() => {
+    goToLineInputRef.value?.focus();
+    goToLineInputRef.value?.select();
+  });
+}
+
+function confirmGoToLine() {
+  const target = parseGoToLineInput(goToLineInput.value);
+  if (!target) return;
+  showGoToLineDialog.value = false;
+  targetLine.value = target.line;
+  targetColumn.value = target.column;
+  activeEditor.value?.goTo(target.line, target.column);
+  if (target.clamped) notify(`已跳转到第 ${target.line} 行（文件共 ${target.maxLine} 行）`);
+}
+
+function parseGoToLineInput(input: string) {
+  const tab = activeTab.value;
+  if (!tab) return null;
+  const raw = input.trim();
+  if (!raw) {
+    goToLineError.value = "请输入行号";
+    return null;
+  }
+  const match = raw.match(/^([+-]?\d+)(?:\s*[:,\s]\s*([+-]?\d+))?$/);
+  if (!match) {
+    goToLineError.value = "格式应为 行号 或 行号:列号";
+    return null;
+  }
+  const requestedLine = Number.parseInt(match[1], 10);
+  const requestedColumn = match[2] ? Number.parseInt(match[2], 10) : 1;
+  if (!Number.isFinite(requestedLine) || !Number.isFinite(requestedColumn)) {
+    goToLineError.value = "请输入有效数字";
+    return null;
+  }
+  const maxLine = lineCount(tab.content);
+  const line = Math.min(Math.max(1, requestedLine), maxLine);
+  const column = Math.max(1, requestedColumn);
+  goToLineError.value = "";
+  return {
+    line,
+    column,
+    maxLine,
+    clamped: line !== requestedLine || column !== requestedColumn,
+  };
+}
+
+function lineCount(content: string) {
+  return content ? content.split(/\r\n|\r|\n/).length : 1;
+}
+
+function recordLastEdit(path: string, position: { line: number; column: number; offset: number }) {
+  emit("lastEdit", {
+    path,
+    line: position.line,
+    column: position.column,
+    offset: position.offset,
+  });
+}
+
+async function goToLastEdit() {
+  const target = props.lastEditLocation;
+  if (!target) {
+    notify("还没有记录到编辑位置", "error");
+    return;
+  }
+  await openFile(target.path, target.line, target.column);
+}
+
 function showExplorer() {
   mode.value = "explorer";
 }
@@ -382,7 +476,7 @@ onUnmounted(() => {
   window.clearTimeout(refreshTimer);
 });
 
-defineExpose({ showSearch, showExplorer });
+defineExpose({ showSearch, showExplorer, showGoToLine, goToLastEdit });
 </script>
 
 <template>
@@ -470,13 +564,16 @@ defineExpose({ showSearch, showExplorer });
       <div v-if="opening" class="editor-empty">正在打开 {{ opening }}…</div>
       <IdeEditorPane
         v-else-if="activeTab"
+        ref="activeEditor"
         :key="activeTab.path"
+        :repo-path="props.repoPath"
         :path="activeTab.path"
         :content="activeTab.content"
         :read-only="readOnlyPaths.has(activeTab.path)"
         :line="targetLine"
         :column="targetColumn"
         @change="tabsState.updateContent(activeTab.path, $event)"
+        @user-edit="recordLastEdit(activeTab.path, $event)"
         @save="saveActive"
       />
       <div v-else class="editor-empty">
@@ -504,6 +601,25 @@ defineExpose({ showSearch, showExplorer });
         </div>
       </div>
     </Teleport>
+    <Modal v-if="showGoToLineDialog" title="跳到指定行" @close="showGoToLineDialog = false">
+      <form class="goto-line-form" @submit.prevent="confirmGoToLine">
+        <label>
+          行号
+          <input
+            ref="goToLineInputRef"
+            v-model="goToLineInput"
+            placeholder="例如 42 或 42:8"
+            @input="goToLineError = ''"
+          />
+        </label>
+        <p class="hint small">支持输入 <code>行号</code> 或 <code>行号:列号</code>，超出范围会跳到最近的有效行。</p>
+        <p v-if="goToLineError" class="hint error small">{{ goToLineError }}</p>
+      </form>
+      <template #footer>
+        <button type="button" class="secondary-btn" @click="showGoToLineDialog = false">取消</button>
+        <button type="button" class="primary-btn" @click="confirmGoToLine">跳转</button>
+      </template>
+    </Modal>
   </section>
 </template>
 
@@ -544,7 +660,11 @@ defineExpose({ showSearch, showExplorer });
 .search-hit strong { color: var(--text); font-weight: 500; }
 .search-hit span { color: var(--text-muted); font-family: Consolas, monospace; }
 .hint { margin: 0; padding: 12px 8px; color: var(--text-muted); overflow-wrap: anywhere; }
+.hint.small { padding: 0; font-size: 12px; }
 .hint.error, .danger { color: var(--danger) !important; }
 .menu-mask { position: fixed; inset: 0; z-index: 1000; }
 .context-menu { position: fixed; width: 210px; }
+.goto-line-form { display: flex; flex-direction: column; gap: 10px; }
+.goto-line-form label { display: flex; flex-direction: column; gap: 6px; }
+.goto-line-form input { height: 30px; border: 1px solid var(--border-soft); background: var(--bg-input); border-radius: 4px; padding: 0 8px; }
 </style>

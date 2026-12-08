@@ -77,6 +77,13 @@ const props = defineProps<{
   recent: RecentProject[];
 }>();
 
+interface LastEditLocation {
+  path: string;
+  line: number;
+  column: number;
+  offset: number;
+}
+
 const emit = defineEmits<{
   open: [];
   openPath: [path: string];
@@ -136,6 +143,7 @@ const logLoading = ref(false);
 const actionError = ref("");
 const actionErrorTitle = ref("操作失败");
 const ideWorkspace = ref<InstanceType<typeof IdeWorkspace> | null>(null);
+const lastEditLocation = ref<LastEditLocation | null>(null);
 const showRemoteDialog = ref(false);
 const remoteList = ref<RemoteDetail[]>([]);
 const remoteFormName = ref("");
@@ -879,6 +887,22 @@ async function focusWorkspaceSearch() {
   ideWorkspace.value?.showSearch();
 }
 
+async function openGoToLine() {
+  showFiles.value = true;
+  await nextTick();
+  ideWorkspace.value?.showGoToLine();
+}
+
+async function goToLastEdit() {
+  showFiles.value = true;
+  await nextTick();
+  ideWorkspace.value?.goToLastEdit();
+}
+
+function recordLastEdit(location: LastEditLocation) {
+  lastEditLocation.value = location;
+}
+
 async function openRemoteDialog() {
   try {
     remoteList.value = await remoteDetails(repoPath.value);
@@ -1014,11 +1038,42 @@ function openTerminalAt(cwd: string) {
 
 function onGlobalKey(event: KeyboardEvent) {
   if (!props.active || !repo.value) return;
+  const fromFormTextInput = isFormTextInput(event.target);
+  if (
+    !fromFormTextInput &&
+    (event.ctrlKey || event.metaKey) &&
+    event.shiftKey &&
+    !event.altKey &&
+    (event.key === "Backspace" || event.code === "Backspace")
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    void goToLastEdit();
+    return;
+  }
+  if (
+    !fromFormTextInput &&
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === "g"
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    void openGoToLine();
+    return;
+  }
   if (event.altKey && !event.ctrlKey && (event.code === "F12" || event.key === "F12")) {
     event.preventDefault();
     event.stopPropagation();
     toggleTerminal();
   }
+}
+
+function isFormTextInput(target: EventTarget | null) {
+  if (!(target instanceof Element)) return false;
+  if (target.closest(".cm-editor")) return false;
+  return Boolean(target.closest("input, textarea, select, [contenteditable]"));
 }
 
 watch(busy, (value) => {
@@ -1100,6 +1155,8 @@ onUnmounted(() => {
         @conflicts="openConflicts"
         @settings="emit('settings')"
         @search="focusWorkspaceSearch"
+        @go-to-line="openGoToLine"
+        @go-to-last-edit="goToLastEdit"
         @remotes="openRemoteDialog"
         @patch="handleApplyPatch"
         @worktrees="openWorktreeDialog"
@@ -1110,7 +1167,9 @@ onUnmounted(() => {
         v-if="showFiles"
         ref="ideWorkspace"
         :repo-path="repoPath"
+        :last-edit-location="lastEditLocation"
         @changed="() => { markFsDirty(); scheduleGitRefresh('worktree'); }"
+        @last-edit="recordLastEdit"
         @open-terminal="openTerminalAt"
       />
       <main v-if="repo.isGit" class="workspace" :class="{ compact: showFiles }">

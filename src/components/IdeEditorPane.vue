@@ -4,6 +4,7 @@ import { createIdeEditor, type IdeEditor } from "../editor/ideEditor";
 
 const props = withDefaults(
   defineProps<{
+    repoPath: string;
     path: string;
     content: string;
     readOnly?: boolean;
@@ -19,6 +20,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   change: [content: string];
+  userEdit: [position: { line: number; column: number; offset: number }];
   save: [content: string];
 }>();
 
@@ -65,9 +67,11 @@ onMounted(() => {
   editor = createIdeEditor({
     parent: host.value,
     doc: props.content,
+    repo: props.repoPath,
     path: props.path,
     readOnly: props.readOnly,
     onChange: (content) => emit("change", content),
+    onUserEdit: (position) => emit("userEdit", position),
     onSave: (content) => emit("save", content),
   });
   void nextTick(revealPosition);
@@ -86,6 +90,11 @@ watch(
 watch(
   () => props.path,
   (path) => editor?.setPath(path),
+);
+
+watch(
+  () => props.repoPath,
+  (repoPath) => editor?.setRepo(repoPath),
 );
 
 watch(
@@ -153,6 +162,25 @@ defineExpose({
 .ide-editor-pane :deep(.cm-lineNumbers .cm-gutterElement) {
   min-width: 32px;
   padding: 0 8px 0 4px;
+}
+
+.ide-editor-pane :deep(.cm-blame-gutter) {
+  min-width: 168px;
+  color: var(--text-dim);
+  border-left: 1px solid var(--border);
+}
+
+.ide-editor-pane :deep(.cm-blame-gutter .cm-gutterElement) {
+  padding: 0 10px 0 8px;
+  overflow: hidden;
+}
+
+.ide-editor-pane :deep(.cm-blame-text) {
+  display: block;
+  max-width: 150px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .ide-editor-pane :deep(.cm-activeLine),

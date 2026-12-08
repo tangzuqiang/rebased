@@ -34,6 +34,8 @@ const emit = defineEmits<{
   files: [];
   terminal: [];
   search: [];
+  goToLine: [];
+  goToLastEdit: [];
   remotes: [];
   patch: [];
   worktrees: [];
@@ -206,6 +208,12 @@ function run(action: "commit" | "push" | "merge" | "fetch" | "pull" | "new-branc
     </div>
 
     <div class="right">
+      <button class="icon-btn text-btn" title="跳到行 (Ctrl+G)" @click="emit('goToLine')">
+        行
+      </button>
+      <button class="icon-btn text-btn" title="跳到上次编辑位置 (Ctrl+Shift+Backspace)" @click="emit('goToLastEdit')">
+        改
+      </button>
       <button class="icon-btn" title="搜索" @click="emit('search')">
         <Icons name="search" />
       </button>
@@ -233,6 +241,11 @@ function run(action: "commit" | "push" | "merge" | "fetch" | "pull" | "new-branc
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.text-btn {
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .combo {
