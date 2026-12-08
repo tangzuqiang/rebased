@@ -101,7 +101,7 @@ function containsMatch(item: TreeItem, query: string): boolean {
   return item.name.toLocaleLowerCase().includes(query) || item.children.some((child) => containsMatch(child, query));
 }
 
-async function loadRoot(silent = false) {
+async function loadRoot(silent = false, refreshLoaded = false) {
   if (!silent) loadingTree.value = true;
   treeError.value = "";
   try {
@@ -110,6 +110,7 @@ async function loadRoot(silent = false) {
       const old = previous.get(item.path);
       return old ? { ...item, loaded: old.loaded, expanded: old.expanded, children: old.children } : item;
     });
+    if (refreshLoaded) await refreshLoadedChildren(roots.value);
   } catch (error) {
     treeError.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -126,6 +127,14 @@ async function loadChildren(item: TreeItem, force = false) {
     return old ? { ...child, loaded: old.loaded, expanded: old.expanded, children: old.children } : child;
   });
   item.loaded = true;
+}
+
+async function refreshLoadedChildren(items: TreeItem[]) {
+  for (const item of items) {
+    if (!item.isDir || !item.loaded) continue;
+    await loadChildren(item, true);
+    await refreshLoadedChildren(item.children);
+  }
 }
 
 async function toggleItem(item: TreeItem) {
@@ -465,7 +474,7 @@ onMounted(() => {
   void listen<{ path: string; kind?: string }>("workdir-changed", (event) => {
     if (!sameRepo(event.payload.path, props.repoPath) || event.payload.kind === "git") return;
     window.clearTimeout(refreshTimer);
-    refreshTimer = window.setTimeout(() => void loadRoot(true), 250);
+    refreshTimer = window.setTimeout(() => void loadRoot(true, true), 250);
   }).then((unlisten) => {
     stopWatch = unlisten;
   });
@@ -497,7 +506,7 @@ defineExpose({ showSearch, showExplorer, showGoToLine, goToLastEdit });
           <span class="head-actions">
             <button title="新建文件" @click="createEntry('file')"><Icons name="file" :size="13" /><b>+</b></button>
             <button title="新建文件夹" @click="createEntry('dir')"><Icons name="folder" :size="13" /><b>+</b></button>
-            <button title="刷新" @click="loadRoot()"><Icons name="refresh" :size="13" /></button>
+            <button title="刷新" @click="loadRoot(false, true)"><Icons name="refresh" :size="13" /></button>
           </span>
         </header>
         <label class="filter"><Icons name="search" :size="12" /><input v-model="treeFilter" placeholder="过滤文件" /></label>
