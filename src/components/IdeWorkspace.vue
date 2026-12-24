@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
   absWorktreePath,
@@ -7,6 +7,7 @@ import {
   createWorktreeFile,
   deleteWorktree,
   listDir,
+  listWorktree,
   previewFile,
   revealInOs,
   renameWorktree,
@@ -51,6 +52,10 @@ const selectedEntry = ref<TreeItem | null>(null);
 const treeFilter = ref("");
 const loadingTree = ref(false);
 const treeError = ref("");
+const filterRoots = ref<TreeItem[] | null>(null);
+const filterLoading = ref(false);
+const filterError = ref("");
+let filterToken = 0;
 const searchInput = ref<HTMLInputElement | null>(null);
 const searchQuery = ref("");
 const searchInclude = ref("");
@@ -77,19 +82,25 @@ const activeTab = computed(
   () => tabsState.tabs.value.find((tab) => tab.path === tabsState.activePath.value) ?? null,
 );
 
+const filterQuery = computed(() => normalizeFilter(treeFilter.value));
+
 const visibleTree = computed(() => {
-  const query = treeFilter.value.trim().toLocaleLowerCase();
+  const query = filterQuery.value;
+  const source = query ? (filterRoots.value ?? []) : roots.value;
   const out: Array<{ item: TreeItem; depth: number }> = [];
   const visit = (items: TreeItem[], depth: number) => {
     for (const item of items) {
-      const childMatch = query && containsMatch(item, query);
-      if (!query || item.name.toLocaleLowerCase().includes(query) || childMatch) {
+      const selfMatch = Boolean(query) && itemMatches(item, query);
+      const childMatch = Boolean(query) && containsMatch(item, query);
+      if (!query || selfMatch || childMatch) {
         out.push({ item, depth });
       }
-      if (item.isDir && (item.expanded || (query && childMatch))) visit(item.children, depth + 1);
+      if (item.isDir && (item.expanded || (query && (selfMatch || childMatch)))) {
+        visit(item.children, depth + 1);
+      }
     }
   };
-  visit(roots.value, 0);
+  visit(source, 0);
   return out;
 });
 
@@ -97,8 +108,71 @@ function asTree(entries: WorkspaceEntry[]): TreeItem[] {
   return entries.map((entry) => ({ ...entry, loaded: false, expanded: false, children: [] }));
 }
 
+function normalizeFilter(value: string) {
+  return value.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLocaleLowerCase();
+}
+
+function itemMatches(item: TreeItem, query: string) {
+  const name = item.name.toLocaleLowerCase();
+  const path = item.path.replace(/\\/g, "/").toLocaleLowerCase();
+  return name.includes(query) || path.includes(query);
+}
+
 function containsMatch(item: TreeItem, query: string): boolean {
-  return item.name.toLocaleLowerCase().includes(query) || item.children.some((child) => containsMatch(child, query));
+  return itemMatches(item, query) || item.children.some((child) => containsMatch(child, query));
+}
+
+function sortTree(items: TreeItem[]) {
+  items.sort((left, right) => Number(right.isDir) - Number(left.isDir) || left.name.localeCompare(right.name, "zh-CN"));
+  for (const item of items) {
+    if (item.children.length) sortTree(item.children);
+  }
+}
+
+function buildTreeFromWorktree(paths: string[]): TreeItem[] {
+  const root: TreeItem[] = [];
+  for (const raw of paths) {
+    const isDirPath = raw.endsWith("/") || raw.endsWith("\\");
+    const parts = raw.replace(/\\/g, "/").replace(/\/+$/, "").split("/").filter(Boolean);
+    if (!parts.length) continue;
+    let level = root;
+    let acc = "";
+    for (let index = 0; index < parts.length; index++) {
+      const name = parts[index];
+      acc = acc ? `${acc}/${name}` : name;
+      const dir = isDirPath || index < parts.length - 1;
+      let node = level.find((item) => item.path === acc);
+      if (!node) {
+        node = { name, path: acc, isDir: dir, size: 0, loaded: dir, expanded: false, children: [] };
+        level.push(node);
+      }
+      if (dir) level = node.children;
+    }
+  }
+  sortTree(root);
+  return root;
+}
+
+async function loadFilterIndex() {
+  if (!filterQuery.value) {
+    filterError.value = "";
+    filterLoading.value = false;
+    return;
+  }
+  const token = ++filterToken;
+  filterLoading.value = true;
+  filterError.value = "";
+  try {
+    const paths = await listWorktree(props.repoPath);
+    if (token !== filterToken) return;
+    filterRoots.value = buildTreeFromWorktree(paths);
+  } catch (error) {
+    if (token !== filterToken) return;
+    filterError.value = error instanceof Error ? error.message : String(error);
+    filterRoots.value = null;
+  } finally {
+    if (token === filterToken) filterLoading.value = false;
+  }
 }
 
 async function loadRoot(silent = false, refreshLoaded = false) {
@@ -111,6 +185,7 @@ async function loadRoot(silent = false, refreshLoaded = false) {
       return old ? { ...item, loaded: old.loaded, expanded: old.expanded, children: old.children } : item;
     });
     if (refreshLoaded) await refreshLoadedChildren(roots.value);
+    if (filterQuery.value) await loadFilterIndex();
   } catch (error) {
     treeError.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -304,10 +379,17 @@ async function deleteEntry(item: TreeItem) {
 }
 
 async function refreshParent(path: string) {
-  if (!path) return loadRoot(true);
+  if (!path) {
+    await loadRoot(true);
+    return;
+  }
   const item = findTreeItem(roots.value, path);
   if (item) await loadChildren(item, true);
-  else await loadRoot(true);
+  else {
+    await loadRoot(true);
+    return;
+  }
+  if (filterQuery.value) await loadFilterIndex();
 }
 
 function findTreeItem(items: TreeItem[], path: string): TreeItem | null {
@@ -469,6 +551,14 @@ async function openTerminal(item: TreeItem | null) {
 let stopWatch: UnlistenFn | undefined;
 let refreshTimer = 0;
 
+watch(treeFilter, (value) => {
+  if (!value.trim()) {
+    filterError.value = "";
+    return;
+  }
+  if (!filterRoots.value) void loadFilterIndex();
+});
+
 onMounted(() => {
   void loadRoot();
   void listen<{ path: string; kind?: string }>("workdir-changed", (event) => {
@@ -511,8 +601,9 @@ defineExpose({ showSearch, showExplorer, showGoToLine, goToLastEdit });
         </header>
         <label class="filter"><Icons name="search" :size="12" /><input v-model="treeFilter" placeholder="过滤文件" /></label>
         <div class="tree-scroll">
-          <p v-if="loadingTree" class="hint">正在读取目录…</p>
-          <p v-else-if="treeError" class="hint error">{{ treeError }}</p>
+          <p v-if="loadingTree || filterLoading" class="hint">{{ filterLoading ? "正在过滤文件…" : "正在读取目录…" }}</p>
+          <p v-else-if="treeError || filterError" class="hint error">{{ filterError || treeError }}</p>
+          <p v-else-if="filterQuery && !visibleTree.length" class="hint">没有匹配的文件</p>
           <button
             v-for="{ item, depth } in visibleTree"
             :key="item.path"
@@ -523,7 +614,7 @@ defineExpose({ showSearch, showExplorer, showGoToLine, goToLastEdit });
             @click="toggleItem(item)"
             @contextmenu="openMenu($event, item)"
           >
-            <span class="twist" :class="{ open: item.expanded, hidden: !item.isDir }"><Icons name="chevron" :size="9" /></span>
+            <span class="twist" :class="{ open: item.expanded || Boolean(filterQuery), hidden: !item.isDir }"><Icons name="chevron" :size="9" /></span>
             <Icons :name="item.isDir ? 'folder' : 'file'" :size="13" />
             <span class="ellipsis">{{ item.name }}</span>
           </button>
