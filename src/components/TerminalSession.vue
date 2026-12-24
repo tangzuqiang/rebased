@@ -23,12 +23,16 @@ let term: Terminal | null = null;
 let fit: FitAddon | null = null;
 let unlistenData: UnlistenFn | undefined;
 let unlistenExit: UnlistenFn | undefined;
+let resizeObserver: ResizeObserver | undefined;
+let resizeFrame = 0;
+let lastCols = 0;
+let lastRows = 0;
 
 function currentSize() {
   if (!term) return { cols: 80, rows: 24 };
   return {
-    cols: term.cols >= 20 ? term.cols : 80,
-    rows: term.rows >= 8 ? term.rows : 24,
+    cols: Math.max(term.cols, 2),
+    rows: Math.max(term.rows, 1),
   };
 }
 
@@ -39,7 +43,18 @@ function applySize() {
   if (width < 40 || height < 24) return;
   fit.fit();
   const { cols, rows } = currentSize();
+  if (cols === lastCols && rows === lastRows) return;
+  lastCols = cols;
+  lastRows = rows;
   void resizeTerminal(props.id, cols, rows).catch(() => undefined);
+}
+
+function scheduleSize() {
+  if (resizeFrame) return;
+  resizeFrame = requestAnimationFrame(() => {
+    resizeFrame = 0;
+    applySize();
+  });
 }
 
 async function ensureSession() {
@@ -52,6 +67,8 @@ async function ensureSession() {
     }
     const { cols, rows } = currentSize();
     await startTerminal(props.repoPath, props.id, props.cwd, cols, rows);
+    lastCols = 0;
+    lastRows = 0;
     applySize();
     if (props.active) term.focus();
     emit("error", "");
@@ -66,8 +83,12 @@ function onTheme(event: Event) {
 }
 
 onMounted(async () => {
-  window.addEventListener("resize", applySize);
+  window.addEventListener("resize", scheduleSize);
   window.addEventListener("rebased-theme", onTheme);
+  if (host.value) {
+    resizeObserver = new ResizeObserver(() => scheduleSize());
+    resizeObserver.observe(host.value);
+  }
   term = new Terminal({
     cols: 80,
     rows: 24,
@@ -106,8 +127,14 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
-  window.removeEventListener("resize", applySize);
+  window.removeEventListener("resize", scheduleSize);
   window.removeEventListener("rebased-theme", onTheme);
+  resizeObserver?.disconnect();
+  resizeObserver = undefined;
+  if (resizeFrame) {
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = 0;
+  }
   unlistenData?.();
   unlistenExit?.();
   term?.dispose();

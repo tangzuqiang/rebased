@@ -86,6 +86,15 @@ fn lock_map(
         .map_err(|_| "终端状态锁失败".to_string())
 }
 
+fn pty_size(cols: u16, rows: u16) -> PtySize {
+    PtySize {
+        rows: rows.max(1),
+        cols: cols.max(2),
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
 pub fn start(
     hub: &TerminalHub,
     app: AppHandle,
@@ -105,12 +114,7 @@ pub fn start(
                 .is_some();
             if !dead {
                 if let Ok(master) = session.master.lock() {
-                    let _ = master.resize(PtySize {
-                        rows: rows.max(24),
-                        cols: cols.max(80),
-                        pixel_width: 0,
-                        pixel_height: 0,
-                    });
+                    let _ = master.resize(pty_size(cols, rows));
                 }
                 return Ok(());
             }
@@ -124,12 +128,7 @@ pub fn start(
     }
 
     let pair = native_pty_system()
-        .openpty(PtySize {
-            rows: rows.max(24),
-            cols: cols.max(80),
-            pixel_width: 0,
-            pixel_height: 0,
-        })
+        .openpty(pty_size(cols, rows))
         .map_err(|e| format!("无法创建终端：{e}"))?;
 
     let child = pair
@@ -200,12 +199,7 @@ pub fn resize(hub: &TerminalHub, id: &str, cols: u16, rows: u16) -> Result<(), S
         .lock()
         .map_err(|_| "终端尺寸锁失败".to_string())?;
     master
-        .resize(PtySize {
-            rows: rows.max(24),
-            cols: cols.max(80),
-            pixel_width: 0,
-            pixel_height: 0,
-        })
+        .resize(pty_size(cols, rows))
         .map_err(|e| format!("调整终端尺寸失败：{e}"))
 }
 
